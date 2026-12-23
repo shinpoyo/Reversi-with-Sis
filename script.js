@@ -21,7 +21,19 @@ function playSound(type, stepIndex = 0) {
 
   const now = audioCtx.currentTime;
 
-  if (type === 'place') {
+  if (type === 'count') {
+    const knock = audioCtx.createOscillator();
+    const volume = audioCtx.createGain();
+    const accent = stepIndex % 4 === 0;
+    knock.type = 'triangle';
+    knock.frequency.setValueAtTime(accent ? 540 : 460, now);
+    knock.frequency.exponentialRampToValueAtTime(150, now + 0.045);
+    volume.gain.setValueAtTime(accent ? 0.32 : 0.24, now);
+    volume.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    knock.connect(volume).connect(audioCtx.destination);
+    knock.start(now);
+    knock.stop(now + 0.07);
+  } else if (type === 'place') {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'triangle';
@@ -228,8 +240,10 @@ function toggleSound() {
    8x8 Full Othello Game State & Stages
    ========================================================= */
 const EMPTY = 0;
-const BLACK = 1; // 弟
-const WHITE = 2; // 姉
+const BLACK = 1;
+const WHITE = 2;
+let playerColor = BLACK;
+let sisterColor = WHITE;
 
 const DIRS = [
   [-1, -1], [-1, 0], [-1, 1],
@@ -290,6 +304,21 @@ function react(face, duration = 1350) {
   reactionTimer = later(() => delete portrait.dataset.face, duration);
 }
 
+function chooseOrder(order) {
+  playerColor = order === 'random' ? (Math.random() < 0.5 ? BLACK : WHITE)
+    : order === 'first' ? BLACK : WHITE;
+  sisterColor = playerColor === BLACK ? WHITE : BLACK;
+  document.getElementById('orderPicker').hidden = true;
+  document.getElementById('blackName').textContent = playerColor === BLACK ? '弟' : '姉';
+  document.getElementById('whiteName').textContent = playerColor === WHITE ? '弟' : '姉';
+  currentTurn = BLACK;
+  isAiThinking = sisterColor === BLACK;
+  setSisterSpeech(isAiThinking ? '「じゃ、私からね！」' : STAGES[currentStage].openingSpeech);
+  updateTurnIndicator();
+  renderBoard();
+  if (isAiThinking) later(handleSisterTurn, 750);
+}
+
 function initGame() {
   timers.forEach(clearTimeout);
   timers.clear();
@@ -304,7 +333,7 @@ function initGame() {
   board[4][3] = BLACK;
   board[4][4] = WHITE;
 
-  currentTurn = BLACK;
+  currentTurn = EMPTY;
   angerLevel = st.initAnger;
   isGameOver = false;
   isAiThinking = false;
@@ -317,7 +346,12 @@ function initGame() {
   updateAngerUI();
   updateTurnIndicator();
 
-  setSisterSpeech(st.openingSpeech);
+  document.getElementById('orderPicker').hidden = false;
+  document.getElementById('blackName').textContent = '黒';
+  document.getElementById('whiteName').textContent = '白';
+  document.getElementById('turnTag').textContent = '手番を選択';
+  document.getElementById('movePreviewBar').textContent = '黒が先攻。白を選ぶと姉ちゃんからスタート！';
+  setSisterSpeech('「ねえ、どっちが先に打つ？」');
   setBrotherThought(st.openingThought);
 }
 
@@ -389,12 +423,14 @@ function getCounts() {
 /* =========================================================
    Anger Calculation with Endgame Losing Multiplier
    ========================================================= */
+function playerLead(b, w) {
+  return playerColor === BLACK ? b - w : w - b;
+}
+
 function calculateMoveAngerDelta(r, c, flipCount) {
   const mult = STAGES[currentStage].angerMult;
   const { b, w, total } = getCounts();
-  const afterB = b + 1 + flipCount;
-  const afterW = w - flipCount;
-  const lead = afterB - afterW;
+  const lead = playerLead(b, w) + 1 + 2 * flipCount;
 
   let base = flipCount <= 2 ? 3 : (flipCount <= 4 ? 8 : 16);
   if (isCorner(r, c)) {
@@ -418,7 +454,7 @@ function calculateMoveAngerDelta(r, c, flipCount) {
 
 function isSisterInEndgameCrisis() {
   const { b, w, total } = getCounts();
-  return total >= 38 && b > w;
+  return total >= 38 && playerLead(b, w) > 0;
 }
 
 /* =========================================================
@@ -453,7 +489,7 @@ function renderBoard() {
   const grid = document.getElementById('othelloGrid');
   grid.innerHTML = '';
 
-  const validMoves = (currentTurn === BLACK && !isGameOver && !isAiThinking) ? getValidMoves(BLACK) : [];
+  const validMoves = (currentTurn === playerColor && !isGameOver && !isAiThinking) ? getValidMoves(playerColor) : [];
   const validMap = new Map(validMoves.map(m => [`${m.r},${m.c}`, m.flips]));
 
   for (let r = 0; r < 8; r++) {
@@ -483,7 +519,7 @@ function renderBoard() {
 }
 
 function showMovePreview(r, c, flipCount) {
-  if (isGameOver || isAiThinking || currentTurn !== BLACK) return;
+  if (isGameOver || isAiThinking || currentTurn !== playerColor) return;
   const estDelta = calculateMoveAngerDelta(r, c, flipCount);
   const nextAnger = Math.min(100, angerLevel + estDelta);
   const colName = 'ABCDEFGH'[c] + (r + 1);
@@ -540,7 +576,7 @@ function executeMove(r, c, player, flips, callback) {
   cell.appendChild(newDisc);
 
   const rect = cell.getBoundingClientRect();
-  const sounds = player === BLACK ? ['バシィッ！', 'ズバァッ！', 'ドォン！'] : ['パシッ！', 'フフッ！', 'カチャッ！'];
+  const sounds = player === playerColor ? ['バシィッ！', 'ズバァッ！', 'ドォン！'] : ['パシッ！', 'フフッ！', 'カチャッ！'];
   spawnOnomatopoeia(
     rect.left + rect.width / 2,
     rect.top + rect.height / 2,
@@ -571,9 +607,9 @@ function executeMove(r, c, player, flips, callback) {
    Player & Sister AI Turn Flow
    ========================================================= */
 function handlePlayerMove(r, c) {
-  if (isGameOver || isAiThinking || currentTurn !== BLACK) return;
+  if (isGameOver || isAiThinking || currentTurn !== playerColor) return;
 
-  const flips = getFlips(r, c, BLACK);
+  const flips = getFlips(r, c, playerColor);
   if (flips.length === 0) return;
 
   isAiThinking = true;
@@ -614,20 +650,20 @@ function handlePlayerMove(r, c) {
   changeAnger(delta);
 
   if (angerLevel >= 100) {
-    executeMove(r, c, BLACK, flips, () => {
+    executeMove(r, c, playerColor, flips, () => {
       triggerTableFlip();
     });
     return;
   }
 
-  executeMove(r, c, BLACK, flips, () => {
-    currentTurn = WHITE;
+  executeMove(r, c, playerColor, flips, () => {
+    currentTurn = sisterColor;
     updateTurnIndicator();
     renderBoard();
 
-    const aiMoves = getValidMoves(WHITE);
+    const aiMoves = getValidMoves(sisterColor);
     if (aiMoves.length === 0) {
-      if (getValidMoves(BLACK).length === 0) {
+      if (getValidMoves(playerColor).length === 0) {
         isAiThinking = false;
         endGame();
         return;
@@ -650,7 +686,7 @@ function handlePlayerMove(r, c) {
           return;
         }
 
-        currentTurn = BLACK;
+        currentTurn = playerColor;
         isAiThinking = false;
         updateTurnIndicator();
         renderBoard();
@@ -664,9 +700,9 @@ function handlePlayerMove(r, c) {
 function handleSisterTurn() {
   if (isGameOver) return;
 
-  const validMoves = getValidMoves(WHITE);
+  const validMoves = getValidMoves(sisterColor);
   if (validMoves.length === 0) {
-    currentTurn = BLACK;
+    currentTurn = playerColor;
     isAiThinking = false;
     updateTurnIndicator();
     renderBoard();
@@ -712,16 +748,16 @@ function handleSisterTurn() {
   if (best.flips.length >= 3 || isCorner(best.r, best.c)) react('proud');
   changeAnger(delta);
 
-  executeMove(best.r, best.c, WHITE, best.flips, () => {
-    const pMoves = getValidMoves(BLACK);
+  executeMove(best.r, best.c, sisterColor, best.flips, () => {
+    const pMoves = getValidMoves(playerColor);
     if (pMoves.length === 0) {
-      const nextAi = getValidMoves(WHITE);
+      const nextAi = getValidMoves(sisterColor);
       if (nextAi.length === 0) {
         isAiThinking = false;
         endGame();
         return;
       }
-      currentTurn = WHITE;
+      currentTurn = sisterColor;
       isAiThinking = true;
       changeAnger(-10);
       updateTurnIndicator();
@@ -732,7 +768,7 @@ function handleSisterTurn() {
         later(handleSisterTurn, 850);
       }, 700);
     } else {
-      currentTurn = BLACK;
+      currentTurn = playerColor;
       isAiThinking = false;
       updateTurnIndicator();
       renderBoard();
@@ -747,7 +783,7 @@ function handleSisterTurn() {
    Hospitality Commands
    ========================================================= */
 function useCommand(type) {
-  if (isGameOver || isAiThinking || currentTurn !== BLACK) return;
+  if (isGameOver || isAiThinking || currentTurn !== playerColor) return;
   if (commandLimits[type] <= 0) return;
 
   react({ tea: 'tea', praise: 'shy', hesitate: 'grin' }[type]);
@@ -762,17 +798,17 @@ function useCommand(type) {
     showAnimeCutin('face_tea', '「ま、まあ許してあげるわ♪」');
 
     isAiThinking = true;
-    currentTurn = WHITE;
+    currentTurn = sisterColor;
     updateTurnIndicator();
     renderBoard();
 
     later(() => {
-      const moves = getValidMoves(WHITE);
+      const moves = getValidMoves(sisterColor);
       if (moves.length > 0) {
         handleSisterTurn();
       } else {
         isAiThinking = false;
-        currentTurn = BLACK;
+        currentTurn = playerColor;
         updateTurnIndicator();
         renderBoard();
       }
@@ -794,13 +830,13 @@ function useCommand(type) {
 
 function updateCommandUI() {
   document.getElementById('teaCount').textContent = commandLimits.tea;
-  document.getElementById('btnTea').disabled = commandLimits.tea <= 0 || currentTurn !== BLACK || isAiThinking || isGameOver;
+  document.getElementById('btnTea').disabled = commandLimits.tea <= 0 || currentTurn !== playerColor || isAiThinking || isGameOver;
 
   document.getElementById('praiseCount').textContent = commandLimits.praise;
-  document.getElementById('btnPraise').disabled = commandLimits.praise <= 0 || currentTurn !== BLACK || isAiThinking || isGameOver;
+  document.getElementById('btnPraise').disabled = commandLimits.praise <= 0 || currentTurn !== playerColor || isAiThinking || isGameOver;
 
   document.getElementById('hesitateCount').textContent = commandLimits.hesitate;
-  document.getElementById('btnHesitate').disabled = commandLimits.hesitate <= 0 || currentTurn !== BLACK || isAiThinking || isGameOver;
+  document.getElementById('btnHesitate').disabled = commandLimits.hesitate <= 0 || currentTurn !== playerColor || isAiThinking || isGameOver;
 }
 
 /* =========================================================
@@ -865,23 +901,22 @@ function setBrotherThought(t) {
   document.getElementById('thoughtText').textContent = t;
 }
 
-function updateScores() {
-  const { b, w } = getCounts();
+function updateScores({ b, w } = getCounts()) {
   document.getElementById('blackScore').textContent = b;
   document.getElementById('whiteScore').textContent = w;
 }
 
 function updateTurnIndicator() {
-  portrait.classList.toggle('thinking', currentTurn === WHITE && !isGameOver);
+  portrait.classList.toggle('thinking', currentTurn === sisterColor && !isGameOver);
   const tag = document.getElementById('turnTag');
   if (isGameOver) {
     tag.textContent = '終局！';
     tag.className = 'turn-tag';
-  } else if (currentTurn === BLACK) {
-    tag.textContent = 'あなたの番 (黒)';
+  } else if (currentTurn === playerColor) {
+    tag.textContent = playerColor === BLACK ? 'あなたの番 (黒)' : 'あなたの番 (白)';
     tag.className = 'turn-tag';
   } else {
-    tag.textContent = '姉ちゃんの番 (白)';
+    tag.textContent = sisterColor === BLACK ? '姉ちゃんの番 (黒)' : '姉ちゃんの番 (白)';
     tag.className = 'turn-tag sister-thinking';
   }
   updateCommandUI();
@@ -940,25 +975,63 @@ function triggerTableFlip() {
 /* =========================================================
    Game Over Endings
    ========================================================= */
+// 終局時の配列は保存し、表示だけを両端から詰め直す。
+function countDiscs(b, w) {
+  const cells = document.getElementById('othelloGrid').children;
+  const tag = document.getElementById('turnTag');
+  tag.textContent = '集計中…';
+  document.getElementById('movePreviewBar').textContent = '左上から黒、右下から白';
+  setSisterSpeech('「ちょっと待って、ちゃんと数えるから！」');
+  setBrotherThought('「一枚、二枚……何枚差だ？」');
+  for (const cell of cells) cell.replaceChildren();
+
+  function put(index, color) {
+    const disc = document.createElement('div');
+    disc.className = 'disc counted ' + color;
+    cells[index].appendChild(disc);
+  }
+
+  function beat(i) {
+    if (i < b) put(i, 'black');
+    if (i < w) put(63 - i, 'white');
+    playSound('count', i);
+    updateScores({ b: Math.min(i + 1, b), w: Math.min(i + 1, w) });
+    const remaining = Math.max(b, w) - i - 1;
+    if (remaining > 0) {
+      later(() => beat(i + 1), remaining <= 3 ? 165 : 90);
+    } else {
+      tag.textContent = b === w ? '引き分け' : Math.abs(b - w) + '枚差！';
+      clearPreview();
+      showEnding(b, w);
+    }
+  }
+  beat(0);
+}
+
 function endGame() {
   if (isGameOver) return;
   isGameOver = true;
   updateTurnIndicator();
 
   const { b, w } = getCounts();
-  const diff = b - w;
   clearPreview();
+  document.getElementById('animeCutinBanner').style.display = 'none';
+  later(() => countDiscs(b, w), 550);
+}
+
+function showEnding(b, w) {
+  const diff = playerLead(b, w);
   react(diff > 12 ? 'cold' : diff > 0 ? 'tears' : diff < 0 ? 'proud' : 'grin');
 
   later(() => {
-    if (b > w) {
+    if (diff > 0) {
       if (diff <= 4) {
         playSound('fanfare');
         showModal({
           shout: 'ズガァァァン！！',
           scene: 'best',
           balloon: '「ぐぬぬ……！あと1手で私の勝ちだったのにぃぃ！！」',
-          score: `👑【神の手接待 BEST END】 黒 ${b} - 白 ${w} (${diff}枚差僅差)`,
+          score: `👑【神の手接待 BEST END】 黒（${playerColor === BLACK ? '弟' : '姉'}）${b} - 白（${playerColor === WHITE ? '弟' : '姉'}）${w} (${diff}枚差僅差)`,
           desc: '計算され尽くした絶妙な僅差勝利！姉ちゃんは顔を真っ赤にして悔しがっていますが、プライドは保たれたため盤は無事です！完璧な接待オセロ達成！'
         });
       } else if (diff <= 12) {
@@ -967,7 +1040,7 @@ function endGame() {
           shout: 'バァァァン！！',
           scene: 'good',
           balloon: '「むぅ……今日はちょっと調子悪かっただけだし！次は本気出すから！」',
-          score: `✨【GOOD END ギリギリ勝利】 黒 ${b} - 白 ${w} (${diff}枚差)`,
+          score: `✨【GOOD END ギリギリ勝利】 黒（${playerColor === BLACK ? '弟' : '姉'}）${b} - 白（${playerColor === WHITE ? '弟' : '姉'}）${w} (${diff}枚差)`,
           desc: '怒りゲージを耐えきって勝利しました！姉ちゃんはジト目で少し不服そうですが、ちゃぶ台返しは免れました。'
         });
       } else {
@@ -976,17 +1049,17 @@ function endGame() {
           shout: 'ゾワァァ……',
           scene: 'cold',
           balloon: '「……ふーん。アンタって本当に空気読めないのね。」',
-          score: `🧊【冷戦 END 空気読めない弟】 黒 ${b} - 白 ${w} (${diff}枚差大勝)`,
+          score: `🧊【冷戦 END 空気読めない弟】 黒（${playerColor === BLACK ? '弟' : '姉'}）${b} - 白（${playerColor === WHITE ? '弟' : '姉'}）${w} (${diff}枚差大勝)`,
           desc: '勝つには勝ちましたが、大差をつけすぎて姉ちゃんが完全に拗ねてしまいました。家庭内冷戦の始まりです……。'
         });
       }
-    } else if (w > b) {
+    } else if (diff < 0) {
       playSound('tea');
       showModal({
         shout: 'フッ……！',
         scene: 'ice',
         balloon: '「へへーーん！私の勝ち！高級アイス買ってきなさい♪」',
-        score: `🍦【敗北・パシリ END】 黒 ${b} - 白 ${w} (姉ちゃんの勝ち)`,
+        score: `🍦【敗北・パシリ END】 黒（${playerColor === BLACK ? '弟' : '姉'}）${b} - 白（${playerColor === WHITE ? '弟' : '姉'}）${w} (姉ちゃんの勝ち)`,
         desc: '接待しすぎて本当に負けてしまいました！姉ちゃんは最高のドヤ顔でご機嫌ですが、今日のおやつはおごり決定です。'
       });
     } else {
@@ -995,7 +1068,7 @@ function endGame() {
         shout: 'ドォォン！',
         scene: 'draw',
         balloon: '「……引き分け？ ま、まあ今日はこれくらいにしといてあげるわ。」',
-        score: `🤝【引き分け END】 黒 ${b} - 白 ${w}`,
+        score: `🤝【引き分け END】 黒（${playerColor === BLACK ? '弟' : '姉'}）${b} - 白（${playerColor === WHITE ? '弟' : '姉'}）${w}`,
         desc: '奇跡の同点！お互い一歩も譲らない名勝負となり、姉弟の平和な日常が保たれました。'
       });
     }
