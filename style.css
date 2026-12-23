@@ -260,15 +260,7 @@ body {
   transition: width 0.3s ease, background-color 0.3s ease;
 }
 
-.danger-shake {
-  animation: dangerShake 0.15s infinite;
-}
 
-@keyframes dangerShake {
-  0%, 100% { transform: translate(0, 0); }
-  25% { transform: translate(-2px, 1px); }
-  75% { transform: translate(2px, -1px); }
-}
 
 /* Brother Panel */
 .panel-brother {
@@ -763,4 +755,88 @@ body {
   .title-text { font-size: 0.8rem; }
   .stage-select { font-size: 0.66rem; max-width: 7.6em; }
   .comic-btn-icon { padding: 2px 4px; }
+}
+
+/* 対局ページ */
+.comic-page {background:#fffdf5; overflow-y:auto}
+.title-text {font-weight:1000;letter-spacing:-.04em;font-size:clamp(13px,3.9vw,21px)}
+.stage-select {max-width:none;font-size:12px;padding:3px}
+.header-actions {gap:4px}
+button svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+#soundBtn[aria-pressed=false] {background:linear-gradient(135deg,white 46%,#c42 47% 53%,white 54%)}
+.top-panels {grid-template-columns:100%;gap:3px}
+.panel-sister {--size:clamp(94px,16dvh,140px);padding:0 9px 0 0;min-height:var(--size);justify-content:center;gap:6px;isolation:isolate}
+.panel-sister[data-mood=calm] {background:radial-gradient(#f9cf58 1px,transparent 1.5px) 0 0/9px 9px,#fff2b6}
+.panel-sister[data-mood=wary] {background:repeating-linear-gradient(90deg,#e7e5f4 0 3px,#cecae6 3px 4px)}
+.panel-sister[data-mood=mad] {background:repeating-conic-gradient(at 18% 50%,#ff8060 0 3deg,#ffd39e 3deg 6deg)}
+.panel-sister[data-mood=danger] {background:linear-gradient(#161020,#8a1020);color:white}
+.sister-content {padding-left:calc(var(--size) + 8px);padding-top:5px}
+#sisterSprite {position:absolute;bottom:0;left:0;width:var(--size);height:var(--size);border:0;border-radius:0;box-shadow:none;transform-origin:bottom;animation:breathe 4s ease-in-out infinite}
+#sisterSprite.thinking {transform:perspective(400px) rotateX(-12deg) rotate(-3deg);transition:transform .3s}
+#sisterSprite:not([data-face]).face_happy::before,
+#sisterSprite:not([data-face]).face_neutral::before {content:"";position:absolute;left:29%;top:41%;width:10%;height:4%;background:#ffdfcb;border-bottom:2px solid #341e20;border-radius:50%;box-shadow:calc(var(--size)*.18) 0 #ffdfcb,calc(var(--size)*.18) 2px #341e20;opacity:0;animation:blink 5s infinite}
+#sisterSprite.face_happy::before {transform:rotate(-14deg);transform-origin:right}
+#sisterSprite.face_furious:not([data-face]) {box-shadow:inset 0 45px 32px -18px #210c25ba}
+#sisterSprite::after {position:absolute;top:12%;right:4%;font-size:21px;color:#c52530;text-shadow:1px 1px white}
+#sisterSprite.face_happy:not([data-face])::after {content:'♪'}
+#sisterSprite[data-face]::after {content:''}
+#sisterSprite[data-face=shy]::after {content:'✦ ✧';color:#ffad00;animation:spark .65s alternate twice}
+#sisterSprite[data-face=tea] {animation:serve .45s ease-out}
+#sisterSprite[data-face=proud],#sisterSprite[data-face=grin],#sisterSprite[data-face=shock] {animation:pride .45s ease-out}
+@keyframes blink {0%,93%,97%,100%{opacity:0}94%,96%{opacity:1}}
+@keyframes breathe {50%{scale:1 .978}}
+@keyframes spark {to{translate:0 -9px;scale:1.4}}
+@keyframes serve {from{translate:-100% 0}}
+@keyframes pride {50%{scale:1.08;rotate:3deg}}
+.sister-sprite[data-face],.face_shock,.face_tea,.face_shy {background-image:url(reactions.webp);background-size:400% 200%}
+.sister-sprite[data-face=proud]{background-position:0 0}
+.sister-sprite[data-face=shock],.face_shock{background-position:33.333% 0}
+.sister-sprite[data-face=sweat]{background-position:66.667% 0}
+.sister-sprite[data-face=shy],.face_shy{background-position:100% 0}
+.sister-sprite[data-face=tea],.face_tea{background-position:0 100%}
+.sister-sprite[data-face=grin]{background-position:33.333% 100%}
+.sister-sprite[data-face=tears]{background-position:66.667% 100%}
+.sister-sprite[data-face=cold]{background-position:100% 100%}
+.mood-tag {font-size:11px;line-height:1.45}
+.speech-balloon {font-size:clamp(13px,3.7vw,17px);color:#21181b;background:white;border-radius:14px;min-height:52px;padding:6px 10px}
+.anger-wrapper {margin:0 0 6px calc(var(--size) + 8px)}
+.anger-header {color:inherit;font-size:12px;font-weight:900}
+.anger-bar-box {height:11px;background:#fff}
+.panel-brother {padding:0;border:none;box-shadow:none}
+.brother-box {flex-direction:row;align-items:center;gap:7px;justify-content:flex-start;background:#f0f2f6;border:0;border-left:4px solid #282332;border-radius:0;min-height:40px}
+.thought-title {background:#24212c;color:white;padding:3px;flex:none}
+.thought-text {font-size:12px;-webkit-line-clamp:unset}
+.sound-effect-float {display:none}
+.cmd-btn {background:#fff5c7;border-width:2px;font-size:13px}
+.cmd-btn:first-child {background:#dcf3df;flex:1.23;padding-inline:0}
+.cmd-btn:last-child {background:#e8e4ff}
+.cmd-sub {font-size:11px;color:#342e32;white-space:nowrap}
+.move-preview-bar {font-size:clamp(11px,3vw,14px);white-space:normal;line-height:1.3;height:auto;min-height:25px;text-align:center}
+.onomato-popup.long-shout {font-size:min(5.5vw,32px);white-space:nowrap}
+.move-preview-bar.fatal {background:#a41429;color:white}
+.board-area {container-type:size;min-height:264px}
+.board-container {padding:9px;background:repeating-linear-gradient(3deg,#bc7541 0 2px,#cb854a 3px 5px,#d99856 6px 9px);border-radius:9px;box-shadow:inset 0 2px #ffda93,0 4px #542d19,0 6px #181213}
+.othello-grid {width:min(100cqw - 26px,100cqh - 34px);height:auto;aspect-ratio:1;outline:2px solid #301f16}
+.cell {background:radial-gradient(ellipse at top,#33895a,#217149)}
+#glare {position:fixed;inset:0;background:#090610 url(eyes.webp) center/ min(100%,820px) auto no-repeat;color:white;text-align:center;padding-top:calc(50dvh + min(24vw,185px));font-size:25px;font-weight:900;z-index:5000}
+.manga-modal-box {max-height:96dvh;overflow:auto}
+@media(max-height:735px),(max-width:355px) {
+ .panel-sister {--size:100px;gap:2px}
+ .speech-balloon {font-size:12px;min-height:38px;padding:4px}
+ .thought-text,.cmd-sub {font-size:10px}
+ .brother-box {min-height:30px;padding:2px}
+ .cmd-btn {padding:3px 0;font-size:11px}
+ .stage-select {font-size:10px}
+ .cmd-btn:first-child .cmd-sub {font-size:9px}
+ .comic-page {padding:4px;gap:3px}
+ .anger-header {font-size:10px}
+}
+@media(max-height:610px) {
+ .panel-sister {--size:85px}
+ .board-area {min-height:238px}
+ .comic-page {gap:2px}
+}
+@media(prefers-reduced-motion:reduce) {
+ .onomato-popup {transform:translate(-50%,-50%)}
+ *,*::before,*::after {animation:none!important;transition:none!important}
 }

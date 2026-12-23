@@ -221,7 +221,7 @@ function playSound(type, stepIndex = 0) {
 
 function toggleSound() {
   soundEnabled = !soundEnabled;
-  document.getElementById('soundBtn').textContent = soundEnabled ? '🔊 音: ON' : '🔈 音: OFF';
+  document.getElementById('soundBtn').setAttribute('aria-pressed', soundEnabled);
 }
 
 /* =========================================================
@@ -271,7 +271,32 @@ function changeStage() {
   resetGame();
 }
 
+const timers = new Set();
+function later(fn, ms) {
+  const id = setTimeout(() => {
+    timers.delete(id);
+    fn();
+  }, ms);
+  timers.add(id);
+  return id;
+}
+
+let reactionTimer, bannerTimer, preview;
+const portrait = document.getElementById('sisterSprite');
+function react(face, duration = 1350) {
+  clearTimeout(reactionTimer);
+  timers.delete(reactionTimer);
+  portrait.dataset.face = face;
+  reactionTimer = later(() => delete portrait.dataset.face, duration);
+}
+
 function initGame() {
+  timers.forEach(clearTimeout);
+  timers.clear();
+  document.querySelectorAll('.onomato-popup, .flying-particle').forEach(el => el.remove());
+  delete portrait.dataset.face;
+  document.getElementById('glare').hidden = true;
+  document.getElementById('animeCutinBanner').style.display = 'none';
   const st = STAGES[currentStage];
   board = Array(8).fill(null).map(() => Array(8).fill(EMPTY));
   board[3][3] = WHITE;
@@ -294,9 +319,6 @@ function initGame() {
 
   setSisterSpeech(st.openingSpeech);
   setBrotherThought(st.openingThought);
-  document.getElementById('movePreviewBar').textContent = IS_TOUCH
-    ? '💡 光っているマスを1回タップすると「返る枚数と怒り予測」が出ます。もう1回タップで打ちます'
-    : '💡 光っているマスにカーソルを合わせると「返る枚数と怒り予測」が表示されます';
 }
 
 function resetGame() {
@@ -417,7 +439,16 @@ function onCellTap(cell, r, c, flipCount) {
   showMovePreview(r, c, flipCount);
 }
 
+function clearPreview() {
+  preview = null;
+  const bar = document.getElementById('movePreviewBar');
+  bar.classList.remove('fatal');
+  bar.textContent = isGameOver ? '対局終了' : isAiThinking ? '姉ちゃんの手を待とう…' :
+    IS_TOUCH ? '光るマスをタップで予測、もう一度で確定' : '光るマスにカーソルを合わせて怒りを予測';
+}
+
 function renderBoard() {
+  clearPreview();
   pendingKey = null;
   const grid = document.getElementById('othelloGrid');
   grid.innerHTML = '';
@@ -456,18 +487,19 @@ function showMovePreview(r, c, flipCount) {
   const estDelta = calculateMoveAngerDelta(r, c, flipCount);
   const nextAnger = Math.min(100, angerLevel + estDelta);
   const colName = 'ABCDEFGH'[c] + (r + 1);
-  const cornerWarn = isCorner(r, c) ? ' 【⚠️角取り！】' : '';
-  const crisisWarn = isSisterInEndgameCrisis() ? ' (🔥終盤劣勢ブースト中)' : '';
-  const fatalWarn = nextAnger >= 100 ? ' 💀ちゃぶ台返し確定！！' : '';
-
-  document.getElementById('movePreviewBar').textContent =
-    `📍 [${colName}] ${flipCount}枚反転 → 予想イライラ +${estDelta}% (計${nextAnger}%)${cornerWarn}${crisisWarn}${fatalWarn}`;
+  preview = [r, c, flipCount];
+  const bar = document.getElementById('movePreviewBar');
+  bar.classList.toggle('fatal', nextAnger >= 100);
+  const warning = nextAnger >= 100 ? 'ちゃぶ台返し！' : isSisterInEndgameCrisis() ? '終盤加算' : '';
+  bar.textContent = warning + ' ' + colName + (isCorner(r,c) ? '角' : '') +
+    '・' + flipCount + '枚　怒り +' + estDelta + '% → ' + nextAnger + '%';
 }
 
 function spawnOnomatopoeia(x, y, text) {
   const elem = document.createElement('div');
   elem.className = 'onomato-popup';
   elem.textContent = text;
+  if (text.length > 10) elem.classList.add('long-shout');
   elem.style.left = `${x}px`;
   elem.style.top = `${y}px`;
   elem.style.setProperty('--rot', `${(Math.random() * 30 - 15)}deg`);
@@ -486,7 +518,9 @@ function showAnimeCutin(faceKey, text) {
   banner.style.display = 'none';
   void banner.offsetWidth;
   banner.style.display = 'flex';
-  setTimeout(() => {
+  clearTimeout(bannerTimer);
+  timers.delete(bannerTimer);
+  bannerTimer = later(() => {
     banner.style.display = 'none';
   }, 1050);
 }
@@ -515,7 +549,7 @@ function executeMove(r, c, player, flips, callback) {
 
   flips.forEach(([fr, fc], i) => {
     board[fr][fc] = player;
-    setTimeout(() => {
+    later(() => {
       const fCell = document.getElementById('othelloGrid').children[fr * 8 + fc];
       const d = fCell.querySelector('.disc');
       if (d) {
@@ -526,7 +560,7 @@ function executeMove(r, c, player, flips, callback) {
   });
 
   const delay = (flips.length + 1) * 65 + 120;
-  setTimeout(() => {
+  later(() => {
     updateScores();
     updateAngerUI();
     if (callback) callback();
@@ -544,14 +578,19 @@ function handlePlayerMove(r, c) {
 
   isAiThinking = true;
 
+  clearPreview();
+  updateCommandUI();
+  delete portrait.dataset.face;
   const prevAnger = angerLevel;
   const delta = calculateMoveAngerDelta(r, c, flips.length);
   const inCrisis = isSisterInEndgameCrisis();
+  if (inCrisis && angerLevel + delta < 90 && !isCorner(r, c)) react('sweat');
 
   if (isCorner(r, c)) {
     setSisterSpeech("「あーーーっ！！そこ角じゃん！！ズルい！！！」");
     setBrotherThought("「うわっ、角を取ってしまった！姉ちゃんの殺気がヤバい……！」");
-    showAnimeCutin('face_furious', '「そこ私の角だったのにーーっ！！」');
+    react('shock');
+    showAnimeCutin('face_shock', '「そこ私の角だったのにーーっ！！」');
   } else if (angerLevel + delta >= 90 && prevAnger < 90) {
     setSisterSpeech("「……次取ったら、どうなるか分かってるわよね？」");
     setBrotherThought("「手が震えている……あと1回でも刺激したらちゃぶ台が飛ぶぞ！！」");
@@ -594,7 +633,7 @@ function handlePlayerMove(r, c) {
         return;
       }
 
-      setTimeout(() => {
+      later(() => {
         const passAnger = Math.round(18 * STAGES[currentStage].angerMult);
         playSound('anger_spike');
         changeAnger(passAnger);
@@ -607,7 +646,7 @@ function handlePlayerMove(r, c) {
         showAnimeCutin(angerLevel >= 85 ? 'face_furious' : 'face_annoyed', '「置ける場所ないじゃん！ズルい！！」');
 
         if (angerLevel >= 100) {
-          setTimeout(triggerTableFlip, 650);
+          later(triggerTableFlip, 650);
           return;
         }
 
@@ -617,7 +656,7 @@ function handlePlayerMove(r, c) {
         renderBoard();
       }, 850);
     } else {
-      setTimeout(handleSisterTurn, 700);
+      later(handleSisterTurn, 700);
     }
   });
 }
@@ -670,6 +709,7 @@ function handleSisterTurn() {
     setBrotherThought("「かなり適当に打っている……普通に打てば圧勝しちゃうから手加減しないと！」");
   }
 
+  if (best.flips.length >= 3 || isCorner(best.r, best.c)) react('proud');
   changeAnger(delta);
 
   executeMove(best.r, best.c, WHITE, best.flips, () => {
@@ -686,17 +726,17 @@ function handleSisterTurn() {
       changeAnger(-10);
       updateTurnIndicator();
       renderBoard();
-      setTimeout(() => {
+      later(() => {
         setSisterSpeech("「アハハ！アンタ置ける場所ないのー？じゃあ私の連続ターンね♪」");
         setBrotherThought("「僕がパスになってしまった！でも姉ちゃんは連続で打ててご機嫌だ……！」");
-        setTimeout(handleSisterTurn, 850);
+        later(handleSisterTurn, 850);
       }, 700);
     } else {
       currentTurn = BLACK;
       isAiThinking = false;
       updateTurnIndicator();
       renderBoard();
-      if (angerLevel >= 85) {
+      if (angerLevel >= 90) {
         playSound('heartbeat');
       }
     }
@@ -710,22 +750,23 @@ function useCommand(type) {
   if (isGameOver || isAiThinking || currentTurn !== BLACK) return;
   if (commandLimits[type] <= 0) return;
 
+  react({ tea: 'tea', praise: 'shy', hesitate: 'grin' }[type]);
   commandLimits[type]--;
   updateCommandUI();
 
   if (type === 'tea') {
     playSound('tea');
     changeAnger(-25);
-    setSisterSpeech("「お茶？……冷たくて美味しいじゃない。気が利くわね。」");
-    setBrotherThought("「冷たい麦茶でクールダウン成功！だが僕のターンはスキップだ。」");
-    showAnimeCutin('face_happy', '「ま、まあ許してあげるわ♪」');
+    setSisterSpeech("「お茶？…………もう一杯ある？」");
+    setBrotherThought("「お茶でクールダウン成功！だが僕のターンはスキップだ。」");
+    showAnimeCutin('face_tea', '「ま、まあ許してあげるわ♪」');
 
     isAiThinking = true;
     currentTurn = WHITE;
     updateTurnIndicator();
     renderBoard();
 
-    setTimeout(() => {
+    later(() => {
       const moves = getValidMoves(WHITE);
       if (moves.length > 0) {
         handleSisterTurn();
@@ -742,7 +783,7 @@ function useCommand(type) {
     changeAnger(-15);
     setSisterSpeech("「え？私強い？……当たり前でしょ、お姉ちゃんなんだから！」");
     setBrotherThought("「ベタ褒め作戦成功！鼻が高くなってご機嫌になったぞ。」");
-    showAnimeCutin('face_happy', '「ふふん、もっと褒めなさい♪」');
+    showAnimeCutin('face_shy', '「べ、別に普通だし……」');
   } else if (type === 'hesitate') {
     playSound('place');
     changeAnger(-8);
@@ -768,6 +809,7 @@ function updateCommandUI() {
 function changeAnger(delta) {
   angerLevel = Math.max(0, Math.min(100, angerLevel + delta));
   updateAngerUI();
+  if (preview) showMovePreview(...preview);
 }
 
 function updateAngerUI() {
@@ -784,7 +826,12 @@ function updateAngerUI() {
   const crisis = isSisterInEndgameCrisis();
   crisisBadge.style.display = crisis ? 'inline-block' : 'none';
   panel.classList.toggle('endgame-crisis', crisis);
-  panel.classList.remove('danger-shake');
+  const mood = angerLevel < 40 ? 'calm' : angerLevel < 70 ? 'wary' : angerLevel < 90 ? 'mad' : 'danger';
+  if (panel.dataset.mood !== mood && angerLevel < 100) {
+    if (mood === 'mad') playSound('anger_spike');
+    if (mood === 'danger') playSound('heartbeat');
+  }
+  panel.dataset.mood = mood;
 
   if (angerLevel < 40) {
     bar.style.backgroundColor = '#4caf50';
@@ -806,7 +853,7 @@ function updateAngerUI() {
     sprite.className = 'sister-sprite face_furious';
     moodTag.textContent = '爆発寸前！！';
     moodTag.style.background = '#b71c1c';
-    panel.classList.add('danger-shake');
+
   }
 }
 
@@ -825,6 +872,7 @@ function updateScores() {
 }
 
 function updateTurnIndicator() {
+  portrait.classList.toggle('thinking', currentTurn === WHITE && !isGameOver);
   const tag = document.getElementById('turnTag');
   if (isGameOver) {
     tag.textContent = '終局！';
@@ -844,14 +892,22 @@ function updateTurnIndicator() {
    ========================================================= */
 function triggerTableFlip() {
   isGameOver = true;
-  playSound('corner');
+  updateTurnIndicator();
+  clearPreview();
+  delete portrait.dataset.face;
+  document.getElementById('animeCutinBanner').style.display = 'none';
+  const glare = document.getElementById('glare');
+  later(() => glare.hidden = false, 350);
 
   setSisterSpeech("「もうやんない！！！！！！ふざけんなーーッ！！」");
   document.getElementById('sisterSprite').className = 'sister-sprite face_furious';
 
   const boardEl = document.getElementById('boardContainer');
 
-  setTimeout(() => {
+  later(() => {
+    glare.hidden = true;
+    setSisterSpeech('「やってられるかぁぁぁ！！」');
+    spawnOnomatopoeia(innerWidth / 2, innerHeight * .42, 'やってられるかぁぁぁ！！');
     playSound('crash');
     boardEl.classList.add('table-flip-active');
 
@@ -868,18 +924,17 @@ function triggerTableFlip() {
       document.body.appendChild(p);
       setTimeout(() => p.remove(), 1200);
     }
-  }, 300);
+  }, 1450);
 
-  setTimeout(() => {
+  later(() => {
     showModal({
       shout: 'ドォォォォン！！',
-      isScene: true,
-      faceKey: 'face_furious',
+      scene: 'sister_table_flip_scene',
       balloon: '「もうやんない！！オセロなんて大嫌い！！」',
       score: '💥【ちゃぶ台返し発動 (GAME OVER)】',
       desc: '姉ちゃんのイライラ度が100%を突破し、オセロ盤が和室の宙へと豪快に舞い上がりました！怒らせすぎずにギリギリで勝つのが真の弟の道です……！'
     });
-  }, 1500);
+  }, 2650);
 }
 
 /* =========================================================
@@ -892,15 +947,16 @@ function endGame() {
 
   const { b, w } = getCounts();
   const diff = b - w;
+  clearPreview();
+  react(diff > 12 ? 'cold' : diff > 0 ? 'tears' : diff < 0 ? 'proud' : 'grin');
 
-  setTimeout(() => {
+  later(() => {
     if (b > w) {
       if (diff <= 4) {
         playSound('fanfare');
         showModal({
           shout: 'ズガァァァン！！',
-          isScene: false,
-          faceKey: 'face_annoyed',
+          scene: 'best',
           balloon: '「ぐぬぬ……！あと1手で私の勝ちだったのにぃぃ！！」',
           score: `👑【神の手接待 BEST END】 黒 ${b} - 白 ${w} (${diff}枚差僅差)`,
           desc: '計算され尽くした絶妙な僅差勝利！姉ちゃんは顔を真っ赤にして悔しがっていますが、プライドは保たれたため盤は無事です！完璧な接待オセロ達成！'
@@ -909,8 +965,7 @@ function endGame() {
         playSound('fanfare');
         showModal({
           shout: 'バァァァン！！',
-          isScene: false,
-          faceKey: 'face_neutral',
+          scene: 'good',
           balloon: '「むぅ……今日はちょっと調子悪かっただけだし！次は本気出すから！」',
           score: `✨【GOOD END ギリギリ勝利】 黒 ${b} - 白 ${w} (${diff}枚差)`,
           desc: '怒りゲージを耐えきって勝利しました！姉ちゃんはジト目で少し不服そうですが、ちゃぶ台返しは免れました。'
@@ -919,8 +974,7 @@ function endGame() {
         playSound('anger_spike');
         showModal({
           shout: 'ゾワァァ……',
-          isScene: false,
-          faceKey: 'face_neutral',
+          scene: 'cold',
           balloon: '「……ふーん。アンタって本当に空気読めないのね。」',
           score: `🧊【冷戦 END 空気読めない弟】 黒 ${b} - 白 ${w} (${diff}枚差大勝)`,
           desc: '勝つには勝ちましたが、大差をつけすぎて姉ちゃんが完全に拗ねてしまいました。家庭内冷戦の始まりです……。'
@@ -930,8 +984,7 @@ function endGame() {
       playSound('tea');
       showModal({
         shout: 'フッ……！',
-        isScene: false,
-        faceKey: 'face_happy',
+        scene: 'ice',
         balloon: '「へへーーん！私の勝ち！高級アイス買ってきなさい♪」',
         score: `🍦【敗北・パシリ END】 黒 ${b} - 白 ${w} (姉ちゃんの勝ち)`,
         desc: '接待しすぎて本当に負けてしまいました！姉ちゃんは最高のドヤ顔でご機嫌ですが、今日のおやつはおごり決定です。'
@@ -940,29 +993,21 @@ function endGame() {
       playSound('tea');
       showModal({
         shout: 'ドォォン！',
-        isScene: false,
-        faceKey: 'face_happy',
+        scene: 'draw',
         balloon: '「……引き分け？ ま、まあ今日はこれくらいにしといてあげるわ。」',
         score: `🤝【引き分け END】 黒 ${b} - 白 ${w}`,
         desc: '奇跡の同点！お互い一歩も譲らない名勝負となり、姉弟の平和な日常が保たれました。'
       });
     }
-  }, 600);
+  }, 1100);
 }
 
-function showModal({ shout, isScene, faceKey, balloon, score, desc }) {
+function showModal({ shout, scene, balloon, score, desc }) {
   document.getElementById('modalShout').textContent = shout;
   const sceneImg = document.getElementById('modalSceneImg');
-  const faceSprite = document.getElementById('modalFaceSprite');
-  if (isScene) {
-    if (!sceneImg.getAttribute('src')) sceneImg.src = 'sister_table_flip_scene.webp';
-    sceneImg.style.display = 'block';
-    faceSprite.style.display = 'none';
-  } else {
-    sceneImg.style.display = 'none';
-    faceSprite.style.display = 'block';
-    faceSprite.className = `sister-sprite ${faceKey} modal-face-sprite`;
-  }
+  sceneImg.src = scene + '.webp';
+  sceneImg.alt = score;
+  sceneImg.style.display = 'block';
   document.getElementById('modalBalloon').textContent = balloon;
   document.getElementById('modalScore').textContent = score;
   document.getElementById('modalDesc').textContent = desc;
