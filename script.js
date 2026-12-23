@@ -251,22 +251,33 @@ const DIRS = [
   [1, -1],  [1, 0],  [1, 1]
 ];
 
+// endgameMult: 終盤に上乗せされる怒りの強さ / passAnger: 姉を置けなくしたときの怒り
+// goodMargin: この枚数差までの勝ちを接待成功とみなす（超えると冷戦 END）
 const STAGES = {
   easy: {
     initAnger: 10,
     angerMult: 0.8,
+    endgameMult: 1,
+    passAnger: 14,
+    goodMargin: 26,
     openingSpeech: "「おやつ前のオセロね！ふふん、余裕で勝っちゃうわよ〜♪」",
     openingThought: "「おやつ前で姉ちゃんはご機嫌だ。焦らず丁寧に接待すれば勝てるぞ！」"
   },
   normal: {
     initAnger: 20,
     angerMult: 1.0,
+    endgameMult: 0.8,
+    passAnger: 15,
+    goodMargin: 16,
     openingSpeech: "「手加減なしよ！コテンパンにしてあげる！」",
     openingThought: "「勝つのは簡単だ……だが怒らせたら盤が飛ぶ。ギリギリの接戦を演出するんだ！」"
   },
   hard: {
     initAnger: 50,
     angerMult: 1.25,
+    endgameMult: 1,
+    passAnger: 23,
+    goodMargin: 12,
     openingSpeech: "「テスト勉強でイライラしてんだから、変な打ち方したら承知しないわよ！」",
     openingThought: "「最初からイライラ度50%！？お茶と褒め言葉をフル活用しないと即座に盤が飛ぶぞ……！」"
   }
@@ -428,7 +439,7 @@ function playerLead(b, w) {
 }
 
 function calculateMoveAngerDelta(r, c, flipCount) {
-  const mult = STAGES[currentStage].angerMult;
+  const { angerMult, endgameMult } = STAGES[currentStage];
   const { b, w, total } = getCounts();
   const lead = playerLead(b, w) + 1 + 2 * flipCount;
 
@@ -449,7 +460,19 @@ function calculateMoveAngerDelta(r, c, flipCount) {
     if (lead >= 10) leadPenalty = 5;
   }
 
-  return Math.round((base * endgameFactor + leadPenalty) * mult);
+  const endgameExtra = (base * (endgameFactor - 1) + leadPenalty) * endgameMult;
+  return Math.round((base + endgameExtra) * angerMult);
+}
+
+// その手を打つと姉だけが置けなくなるか（弟も置けないなら終局なので、怒りは増えない）
+function leavesSisterStuck(r, c) {
+  const current = board;
+  const flips = getFlips(r, c, playerColor);
+  board = board.map(row => [...row]);
+  [[r, c], ...flips].forEach(([fr, fc]) => { board[fr][fc] = playerColor; });
+  const stuck = getValidMoves(sisterColor).length === 0 && getValidMoves(playerColor).length > 0;
+  board = current;
+  return stuck;
 }
 
 function isSisterInEndgameCrisis() {
@@ -521,14 +544,17 @@ function renderBoard() {
 function showMovePreview(r, c, flipCount) {
   if (isGameOver || isAiThinking || currentTurn !== playerColor) return;
   const estDelta = calculateMoveAngerDelta(r, c, flipCount);
-  const nextAnger = Math.min(100, angerLevel + estDelta);
+  // 着手だけで100%に届くときは、姉の番になる前に終わるので上乗せしない
+  const passAnger = angerLevel + estDelta < 100 && leavesSisterStuck(r, c) ? STAGES[currentStage].passAnger : 0;
+  const nextAnger = Math.min(100, angerLevel + estDelta + passAnger);
   const colName = 'ABCDEFGH'[c] + (r + 1);
   preview = [r, c, flipCount];
   const bar = document.getElementById('movePreviewBar');
   bar.classList.toggle('fatal', nextAnger >= 100);
-  const warning = nextAnger >= 100 ? 'ちゃぶ台返し！' : isSisterInEndgameCrisis() ? '終盤加算' : '';
+  const warning = nextAnger >= 100 ? (passAnger ? '姉が置けず爆発！' : 'ちゃぶ台返し！') :
+    passAnger ? '姉が置けない！' : isSisterInEndgameCrisis() ? '終盤加算' : '';
   bar.textContent = warning + ' ' + colName + (isCorner(r,c) ? '角' : '') +
-    '・' + flipCount + '枚　怒り +' + estDelta + '% → ' + nextAnger + '%';
+    '・' + flipCount + '枚　怒り +' + estDelta + '%' + (passAnger ? '+' + passAnger + '%' : '') + ' → ' + nextAnger + '%';
 }
 
 function spawnOnomatopoeia(x, y, text) {
@@ -670,7 +696,7 @@ function handlePlayerMove(r, c) {
       }
 
       later(() => {
-        const passAnger = Math.round(18 * STAGES[currentStage].angerMult);
+        const { passAnger } = STAGES[currentStage];
         playSound('anger_spike');
         changeAnger(passAnger);
 
@@ -1021,7 +1047,8 @@ function endGame() {
 
 function showEnding(b, w) {
   const diff = playerLead(b, w);
-  react(diff > 12 ? 'cold' : diff > 0 ? 'tears' : diff < 0 ? 'proud' : 'grin');
+  const { goodMargin } = STAGES[currentStage];
+  react(diff > goodMargin ? 'cold' : diff > 0 ? 'tears' : diff < 0 ? 'proud' : 'grin');
 
   later(() => {
     if (diff > 0) {
@@ -1034,14 +1061,17 @@ function showEnding(b, w) {
           score: `👑【神の手接待 BEST END】 黒（${playerColor === BLACK ? '弟' : '姉'}）${b} - 白（${playerColor === WHITE ? '弟' : '姉'}）${w} (${diff}枚差僅差)`,
           desc: '計算され尽くした絶妙な僅差勝利！姉ちゃんは顔を真っ赤にして悔しがっていますが、プライドは保たれたため盤は無事です！完璧な接待オセロ達成！'
         });
-      } else if (diff <= 12) {
+      } else if (diff <= goodMargin) {
+        const close = diff <= 12;
         playSound('fanfare');
         showModal({
           shout: 'バァァァン！！',
           scene: 'good',
           balloon: '「むぅ……今日はちょっと調子悪かっただけだし！次は本気出すから！」',
-          score: `✨【GOOD END ギリギリ勝利】 黒（${playerColor === BLACK ? '弟' : '姉'}）${b} - 白（${playerColor === WHITE ? '弟' : '姉'}）${w} (${diff}枚差)`,
-          desc: '怒りゲージを耐えきって勝利しました！姉ちゃんはジト目で少し不服そうですが、ちゃぶ台返しは免れました。'
+          score: `✨【GOOD END ${close ? 'ギリギリ勝利' : '余裕の勝利'}】 黒（${playerColor === BLACK ? '弟' : '姉'}）${b} - 白（${playerColor === WHITE ? '弟' : '姉'}）${w} (${diff}枚差)`,
+          desc: close
+            ? '怒りゲージを耐えきって勝利しました！姉ちゃんはジト目で少し不服そうですが、ちゃぶ台返しは免れました。'
+            : '少し勝ちすぎましたが、姉ちゃんは大目に見てくれました！次はもっと僅差を狙ってみましょう。'
         });
       } else {
         playSound('anger_spike');
